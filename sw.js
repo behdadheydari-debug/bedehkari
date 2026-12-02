@@ -1,5 +1,5 @@
 /* دفتر بستانکاری — Service Worker: آفلاین + share_target */
-var CACHE = 'daftar-v13';
+var CACHE = 'daftar-v14';
 var ASSETS = ['./', './index.html', './manifest.json', './icons/icon-192.png', './icons/icon-512.png', './icons/icon-maskable-512.png'];
 
 self.addEventListener('install', function (e) {
