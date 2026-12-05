@@ -123,12 +123,13 @@ button.p{background:var(--ac);border-color:var(--ac);color:#111}
   <textarea id="note" placeholder="این پرداخت برای چه بود؟"></textarea>
   <div class="acts" style="margin-top:8px">
     <button type="button" id="attachBtn">الصاق تصویر رسید بانکی</button>
-    <button type="button" id="attachInv">الصاق تصویر فاکتور</button>
+    <button type="button" id="attachInv">الصاق تصویر فاکتور (یک یا چند عدد)</button>
   </div>
   <input type="file" id="rcptFile" accept="image/*" style="display:none">
-  <input type="file" id="invFile" accept="image/*" style="display:none">
+  <input type="file" id="invFile" accept="image/*" multiple style="display:none">
   <div id="imgPrev"><span class="hint">رسید بانکی:</span><img id="imgPrevImg" alt="رسید بانکی"><button class="sm" id="rmImg" type="button">حذف تصویر</button></div>
-  <div id="invPrev" style="display:none;align-items:center;gap:8px;margin-top:8px"><span class="hint">فاکتور:</span><img id="invPrevImg" alt="فاکتور" style="width:72px;height:72px;object-fit:cover;border-radius:8px;border:1px solid var(--bd)"><button class="sm" id="rmInv" type="button">حذف تصویر</button></div>
+  <div style="margin-top:8px"><label for="invShare">فاکتور مشترک (پرداخت قسطی)</label><select id="invShare"><option value="">— ندارد (فاکتور مستقل) —</option></select><div class="hint">اگر این پرداخت قسطی از فاکتوری است که قبلاً الصاق شده، آن فاکتور را اینجا انتخاب کنید.</div></div>
+  <div id="invPrev" style="display:none;align-items:flex-start;gap:8px;margin-top:8px;flex-wrap:wrap"></div>
   <div class="acts">
     <button class="p" id="save">ذخیره</button>
     <button id="clear">پاک کردن فرم</button>
@@ -180,9 +181,11 @@ button.p{background:var(--ac);border-color:var(--ac);color:#111}
     <div><label for="rcParty">طرف حساب</label><select id="rcParty"><option value="">همه</option></select></div>
     <div><label for="rcProj">پروژه</label><select id="rcProj"><option value="">همه</option></select></div>
   </div>
+  <label for="rcStart">شماره‌ی شروع (برای پروژه‌ای که ماه قبل نداشته)</label>
+  <input id="rcStart" inputmode="numeric" value="1" style="max-width:140px">
   <div class="acts"><button class="p" id="rcPdf">ذخیره PDF رسیدها</button></div>
   <div class="meta" id="rcCount"></div>
-  <div class="hint">فایل PDF با اندازه A6 مستقیماً در حافظه گوشی ذخیره می‌شود — هر رسید در یک صفحه و به‌اندازه همان صفحه.</div>
+  <div class="hint">فایل PDF با اندازه A5 عمودی مستقیماً در حافظه گوشی ذخیره می‌شود — تراکنش‌ها اول بر اساس نام پروژه و سپس تاریخ و ساعت (از قدیم به جدید) مرتب و شماره‌گذاری می‌شوند. برای هر تراکنش ابتدا صفحه‌ی فاکتورها و بعد رسید بانکی می‌آید و نام پروژه و شماره روی هر صفحه ثبت می‌شود. شماره‌ی هر پروژه از آخرین شماره‌ی همان پروژه در ماه‌های قبل ادامه پیدا می‌کند.</div>
 </div>
 <div class="card" id="rcList" style="grid-column:1/-1"></div>
 </div>
@@ -783,7 +786,7 @@ $('save').onclick=function(){
   if(!amount){$('parseHint').style.display='block';$('parseHint').textContent='مبلغ لازم است.';return}
   var o={id:editId||String(Date.now()),dir:$('dir').value,amount:amount,
     date:norm($('date').value),time:norm($('time').value),kind:$('kind').value.trim(),party:$('party').value.trim(),
-    project:$('project').value.trim(),cat:$('cat').value.trim(),note:$('note').value.trim(),raw:$('raw').value};
+    invRef:pendShare||undefined,project:$('project').value.trim(),cat:$('cat').value.trim(),note:$('note').value.trim(),raw:$('raw').value};
   if(isDupTx(o.dir,o.amount,o.date,o.time,editId)){
     $('parseHint').style.display='block';
     $('parseHint').textContent='تراکنش تکراری است — همین تاریخ، ساعت و مبلغ قبلاً ثبت شده است.';
@@ -792,8 +795,7 @@ $('save').onclick=function(){
   }
   if(pendDel)idbDel1(o.id);
   if(pendImg)idbSet(o.id,pendImg);
-  if(pendInvDel)idbDel1(o.id+'~inv');
-  if(pendInv)idbSet(o.id+'~inv',pendInv);
+  if(pendShare){idbDel1(o.id+'~inv')}else if(pendInvDirty){if(pendInvs.length)idbSet(o.id+'~inv',pendInvs);else idbDel1(o.id+'~inv')}
   if(editSrc){
     var a=loadArch();a[editSrc]=(a[editSrc]||[]).map(function(r){return r.id===editId?o:r});saveArch(a);
     var m=editSrc;editSrc=null;editId=null;clearForm();render();showArch();openMonth(m);return;
@@ -802,6 +804,47 @@ $('save').onclick=function(){
   persist(); clearForm(); render();
 };
 function esc(s){return String(s||'').replace(/[&<>"]/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]})}
+function txKey(r){
+  var d=String(r.date||'').replace(/[^\d.]/g,'').split('.').map(function(x){return ('0000'+x).slice(-4)}).join('');
+  var t=String(r.time||'').split(':').map(function(x){return ('00'+x).slice(-2)}).join('');
+  return (r.date?d:'')+'|'+t;
+}
+/* جدیدترین (بر اساس تاریخ و ساعت تراکنش) بالا؛ بدون تاریخ‌ها آخر */
+function sortTx(list){
+  return list.map(function(r,i){return {r:r,i:i}}).sort(function(a,b){
+    var ka=txKey(a.r),kb=txKey(b.r),ea=!a.r.date,eb=!b.r.date;
+    if(ea!==eb)return ea?1:-1;
+    if(ka<kb)return 1;if(ka>kb)return -1;
+    return a.i-b.i;
+  }).map(function(x){return x.r});
+}
+function sortProjDate(list){
+  return list.map(function(r,i){return {r:r,i:i}}).sort(function(a,b){
+    var pa=a.r.project||'',pb=b.r.project||'';
+    if(!pa!==!pb)return pa?-1:1;
+    if(pa!==pb)return pa<pb?-1:1;
+    var ea=!a.r.date,eb=!b.r.date;
+    if(ea!==eb)return ea?1:-1;
+    var ka=txKey(a.r),kb=txKey(b.r);
+    if(ka!==kb)return ka<kb?-1:1;
+    return a.i-b.i;
+  }).map(function(x){return x.r});
+}
+/* شماره‌گذاری هر پروژه جداگانه و پیوسته در طول ماه‌ها: ادامه از آخرین شماره‌ی همان پروژه در ماه‌های قبل */
+function rcNumMap(){
+  var sel=$('rcMonth').value,cur=curJ(),ck=monthKeyOf(cur[0],cur[1]),arch=loadArch();
+  var keys=Object.keys(arch);if(keys.indexOf(ck)<0)keys.push(ck);
+  keys=keys.filter(function(k){return k<sel}).sort();
+  var cnt={},grp={},base=rcStartNum()-1,map={};
+  function proc(list,rec){sortProjDate(list).forEach(function(r){
+    var root=r.invRef||r.id,p=r.project||'',n=grp[root];
+    if(!n){cnt[p]=(cnt[p]||0)+1;n=base+cnt[p];grp[root]=n}
+    if(rec)map[r.id]=n})}
+  keys.forEach(function(k){proc(k===ck?recs:(arch[k]||[]),false)});
+  proc(monthRecords(sel),true);
+  return map;
+}
+function rcStartNum(){var n=parseInt(norm($('rcStart').value).replace(/\D/g,''),10);return isNaN(n)?1:n}
 function fillFilter(id,key){
   var el=$(id),cur=el.value,seen={};
   recs.forEach(function(r){if(r[key])seen[r[key]]=1});
@@ -812,7 +855,7 @@ function fillFilter(id,key){
 function render(){
   fillFilter('fParty','party');fillFilter('fProj','project');fillFilter('fCat','cat');
   var fp=$('fParty').value,fj=$('fProj').value,fc=$('fCat').value;
-  var all=recs;
+  var all=sortTx(recs);
   var view=all.filter(function(r){return (!fp||r.party===fp)&&(!fj||r.project===fj)&&(!fc||r.cat===fc)});
   var out=0,inn=0;
   view.forEach(function(r){var a=+r.amount;if(!a)return;if(r.dir==='out')out+=a;else if(r.dir==='in')inn+=a});
@@ -855,7 +898,7 @@ $('list').addEventListener('click',function(e){
     $('raw').value=r.raw||''; $('dir').value=r.dir; $('amount').value=r.amount;
     $('date').value=r.date; $('time').value=r.time; $('kind').value=r.kind; $('party').value=r.party;
     $('project').value=r.project; $('cat').value=r.cat; $('note').value=r.note;
-    editId=r.id; loadImgToForm(r.id); $('save').textContent='ذخیره تغییرات'; window.scrollTo(0,0);
+    editId=r.id; loadImgToForm(r.id);pendShare=r.invRef||'';fillInvShare(); $('save').textContent='ذخیره تغییرات'; window.scrollTo(0,0);
   }
 });
 
@@ -863,7 +906,7 @@ $('list').addEventListener('click',function(e){
 function csvQ(s){return '"'+String(s||'').replace(/"/g,'""')+'"'}
 function csvData(){
   var rows=[['تاریخ','ساعت','نوع','مبلغ ریال','نوع انتقال','طرف حساب','پروژه','دسته','توضیحات'].map(csvQ).join(',')];
-  recs.forEach(function(r){rows.push([r.date,r.time,r.dir==='out'?'برداشت':'واریز',r.amount,r.kind,r.party,r.project,r.cat,r.note].map(csvQ).join(','))});
+  sortTx(recs).forEach(function(r){rows.push([r.date,r.time,r.dir==='out'?'برداشت':'واریز',r.amount,r.kind,r.party,r.project,r.cat,r.note].map(csvQ).join(','))});
   return rows;
 }
 $('dl').onclick=function(){
@@ -1069,7 +1112,7 @@ function autoArchive(){
 }
 function csvRowsFor(list){
   var rows=[['تاریخ','ساعت','نوع','مبلغ ریال','نوع انتقال','طرف حساب','پروژه','دسته','توضیحات'].map(csvQ).join(',')];
-  list.forEach(function(r){rows.push([r.date,r.time,r.dir==='out'?'برداشت':'واریز',r.amount,r.kind,r.party,r.project,r.cat,r.note].map(csvQ).join(','))});
+  sortTx(list).forEach(function(r){rows.push([r.date,r.time,r.dir==='out'?'برداشت':'واریز',r.amount,r.kind,r.party,r.project,r.cat,r.note].map(csvQ).join(','))});
   return rows;
 }
 function renderMonths(){
@@ -1082,7 +1125,7 @@ function renderMonths(){
 }
 function openMonth(k){
   curMonth=k;
-  var list=loadArch()[k]||[];
+  var list=sortTx(loadArch()[k]||[]);
   var h='<div class="h3">تراکنش‌های '+monthName(k)+'</div>'
     +'<div class="acts"><button id="dlMonth">دانلود CSV این ماه</button></div>';
   list.forEach(function(r){
@@ -1136,7 +1179,7 @@ $('monthDetail').addEventListener('click',function(e){
     $('raw').value=r.raw||'';$('dir').value=r.dir;$('amount').value=r.amount;
     $('date').value=r.date;$('time').value=r.time;$('kind').value=r.kind;$('party').value=r.party;
     $('project').value=r.project;$('cat').value=r.cat;$('note').value=r.note;
-    editId=r.id;editSrc=curMonth;loadImgToForm(r.id);$('save').textContent='ذخیره تغییرات';
+    editId=r.id;editSrc=curMonth;loadImgToForm(r.id);pendShare=r.invRef||'';fillInvShare();$('save').textContent='ذخیره تغییرات';
     showMain();window.scrollTo(0,0);
   }
 });
@@ -1211,7 +1254,7 @@ function showRcpt(){
 }
 function monthRecords(k){
   var ck=monthKeyOf(curJ()[0],curJ()[1]);
-  return (k===ck)?recs.slice():(loadArch()[k]||[]);
+  return sortTx((k===ck)?recs.slice():(loadArch()[k]||[]));
 }
 function fillRcptFilters(){
   var list=monthRecords($('rcMonth').value),ps=[],pj=[];
@@ -1227,15 +1270,16 @@ function fillRcptFilters(){
 }
 function rcptFiltered(){
   var fp=$('rcParty').value,fpj=$('rcProj').value;
-  return monthRecords($('rcMonth').value).filter(function(r){
+  return sortProjDate(monthRecords($('rcMonth').value)).filter(function(r){
     return (!fp||r.party===fp)&&(!fpj||r.project===fpj);
   });
 }
 function renderRcpt(){
   var list=rcptFiltered(),h='';
-  list.forEach(function(r){
+  var nm=rcNumMap();
+  list.forEach(function(r,ix){
     var amCls=r.dir==='out'?'out':'in';
-    h+='<div class="item"><div class="top"><span class="amt '+amCls+'">'+(r.dir==='out'?'−':'+')+(+r.amount?fmt(r.amount)+' ریال':'مبلغ ثبت نشده')+'</span>'
+    h+='<div class="item"><div class="top"><span class="tag" style="background:#e0115f;color:#fff">'+fmt(nm[r.id])+'</span><span class="amt '+amCls+'">'+(r.dir==='out'?'−':'+')+(+r.amount?fmt(r.amount)+' ریال':'مبلغ ثبت نشده')+'</span>'
       +'<span class="meta">'+esc(r.date)+' '+esc(r.time)+'</span></div>'
       +'<div class="meta">'+(+r.amount?fmt(r.amount/10)+' تومان':'')+(r.kind?' · '+esc(r.kind):'')+'</div>'
       +'<div>'+(r.party?'<span class="tag">'+esc(r.party)+'</span>':'')+(r.project?'<span class="tag">'+esc(r.project)+'</span>':'')+(r.cat?'<span class="tag">'+esc(r.cat)+'</span>':'')+'</div>'
@@ -1247,26 +1291,33 @@ function renderRcpt(){
   var n=0,done=0;
   list.forEach(function(r){idbGet(r.id,function(d){if(d)n++;done++;if(done===list.length){$('rcCount').textContent='تراکنش‌ها: '+fmt(list.length)+' — دارای تصویر رسید: '+fmt(n)}})});
 }
+try{var _rs=localStorage.getItem('rc-start');if(_rs)$('rcStart').value=_rs}catch(e){}
+$('rcStart').addEventListener('input',function(){try{localStorage.setItem('rc-start',this.value)}catch(e){}renderRcpt()});
 $('rcPdf').onclick=function(){
-  var list=rcptFiltered(),items=[],pending=list.length;
+  var list=rcptFiltered(),nm=rcNumMap(),pending=list.length,slots=new Array(list.length);
   if(!pending){alert('تراکنشی با این فیلترها یافت نشد');return}
-  list.forEach(function(r){idbGet(r.id,function(d){
-    if(d)items.push({r:r,img:d});
-    pending--;if(!pending)makeRcptPdf(items);
-  })});
-  function makeRcptPdf(items){
-    if(!items.length){alert('هیچ‌کدام از تراکنش‌های فیلترشده تصویر رسید ندارند');return}
+  list.forEach(function(r,ix){
+    idbGet(r.id,function(bank){
+      invGet(invOwner(r.id),function(invs){
+        slots[ix]={r:r,num:nm[r.id],bank:bank,invs:invs,root:invOwner(r.id)};
+        pending--;
+        if(!pending)makeRcptPdf(slots);
+      });
+    });
+  });
+  function makeRcptPdf(txs){
+    var seen={};
+    txs.forEach(function(t){t.pages=(seen[t.root]?[]:t.invs.slice());seen[t.root]=1;if(t.bank)t.pages.push(t.bank)});
+    var items=[];
+    txs.forEach(function(t){t.pages.forEach(function(img){items.push({r:t.r,num:t.num,img:img})})});
+    if(!items.length){alert('هیچ‌کدام از تراکنش‌های فیلترشده تصویر ندارند');return}
     var toast=$('toast');
     if(!window.jspdf||!window.jspdf.jsPDF){toast.textContent='کتابخانه ساخت PDF بارگذاری نشده است — اپ را یک بار آنلاین باز کنید';toast.style.display='block';setTimeout(function(){toast.style.display='none'},3000);return}
     toast.textContent='در حال ساخت PDF...';toast.style.display='block';
     setTimeout(function(){
       try{
-        var doc=new window.jspdf.jsPDF({unit:'mm',format:'a6',orientation:'portrait'});
-        var W=105,H=148,SCALE=300/25.4;
-        var PW=Math.round(W*SCALE),PH=Math.round(H*SCALE);
-        var FF='Shazde,Tahoma,"Noto Naskh Arabic",sans-serif';
-        function fa(n){return String(n).replace(/[0-9]/g,function(d){return '۰۱۲۳۴۵۶۷۸۹'[d]})}
-        var loaded=0,ims=[];
+        var SCALE=200/25.4,FF='Shazde,Tahoma,"Noto Naskh Arabic",sans-serif';
+        var loaded=0,ims=[],doc=null;
         items.forEach(function(it,i){
           var im=new Image();
           im.onload=function(){ims[i]=im;loaded++;if(loaded===items.length)draw()};
@@ -1277,37 +1328,41 @@ $('rcPdf').onclick=function(){
           try{
             items.forEach(function(it,i){
               var im=ims[i];
-              if(i>0)doc.addPage('a6','portrait');
+              var W=148,H=210;
+              var PW=Math.round(W*SCALE),PH=Math.round(H*SCALE);
+              if(!doc)doc=new window.jspdf.jsPDF({unit:'mm',format:'a5',orientation:'portrait'});
+              else doc.addPage('a5','portrait');
               var c=document.createElement('canvas');
               c.width=PW;c.height=PH;
               var x=c.getContext('2d');
               x.fillStyle='#ffffff';x.fillRect(0,0,PW,PH);
               if(im){
-                var sc=Math.min(PW/im.width,PH/im.height);
-                var w=im.width*sc,h2=im.height*sc;
-                x.drawImage(im,(PW-w)/2,(PH-h2)/2,w,h2);
+                if(im.width>im.height){
+                  /* تصویر افقی: ۹۰ درجه چرخانده می‌شود تا صفحه‌ی عمودی را پر کند */
+                  var hb=Math.round(PW*0.14),AH=PH-hb;
+                  var sc=Math.min(PW/im.height,AH/im.width);
+                  var w=im.width*sc,h2=im.height*sc;
+                  x.save();x.translate(PW/2,hb+AH/2);x.rotate(Math.PI/2);
+                  x.drawImage(im,-w/2,-h2/2,w,h2);x.restore();
+                }else{
+                  var sc=Math.min(PW/im.width,PH/im.height);
+                  var w=im.width*sc,h2=im.height*sc;
+                  x.drawImage(im,(PW-w)/2,(PH-h2)/2,w,h2);
+                }
               }
-              var fs=Math.round(4*(SCALE*25.4/72));
-              x.font=fs+'px '+FF;
-              x.textBaseline='bottom';
-              x.lineWidth=Math.max(2,fs/4);
-              x.strokeStyle='rgba(255,255,255,0.9)';
-              x.fillStyle='#111111';
-              var y=PH-Math.round(1.5*SCALE),pad=Math.round(1.5*SCALE);
-              var r=it.r;
-              if(r.project){
-                x.textAlign='left';
-                x.strokeText('پروژه: '+r.project,pad,y);
-                x.fillText('پروژه: '+r.project,pad,y);
+              var pad=Math.round(2*SCALE),fsP=Math.round(PW*0.075),fsN=Math.round(PW*0.11);
+              x.textBaseline='top';x.lineJoin='round';
+              if(it.r.project){
+                x.font='bold '+fsP+'px '+FF;x.textAlign='left';
+                x.lineWidth=fsP/6;x.strokeStyle='rgba(255,255,255,0.95)';x.fillStyle='#e0115f';
+                x.strokeText(it.r.project,pad,pad);x.fillText(it.r.project,pad,pad);
               }
-              if(r.party){
-                x.textAlign='center';
-                x.strokeText('طرف حساب: '+r.party,PW/2,y);
-                x.fillText('طرف حساب: '+r.party,PW/2,y);
-              }
-              doc.addImage(c.toDataURL('image/jpeg',0.95),'JPEG',0,0,W,H);
+              x.font='bold '+fsN+'px '+FF;x.textAlign='right';
+              x.lineWidth=fsN/6;x.strokeStyle='rgba(255,255,255,0.95)';x.fillStyle='#e0115f';
+              x.strokeText(String(it.num),PW-pad,pad);x.fillText(String(it.num),PW-pad,pad);
+              doc.addImage(c.toDataURL('image/jpeg',0.92),'JPEG',0,0,W,H);
             });
-            doc.save('رسیدهای-'+$('rcMonth').value+'.pdf');
+            doc.save('رسیدها-'+$('rcMonth').value+'.pdf');
             toast.textContent='PDF ذخیره شد';
           }catch(e){
             toast.textContent='خطا در ساخت PDF: '+e.message;
@@ -1343,7 +1398,7 @@ $('dashMonths').addEventListener('click',function(e){
   if(k)openDash(k);
 });
 /* ---- الصاق تصویر رسید (ذخیره در IndexedDB) ---- */
-var pendImg=null,pendDel=false,pendInv=null,pendInvDel=false,_db=null;
+var pendShare='',pendImg=null,pendDel=false,pendInvs=[],pendInvDirty=false,_db=null;
 function idbInit(cb){
   if(_db)return cb(_db);
   if(!window.indexedDB)return cb(null);
@@ -1354,7 +1409,19 @@ function idbInit(cb){
 }
 function idbSet(k,v){idbInit(function(db){if(!db)return;try{db.transaction('imgs','readwrite').objectStore('imgs').put(v,k)}catch(e){}})}
 function idbGet(k,cb){idbInit(function(db){if(!db)return cb(null);try{var rq=db.transaction('imgs').objectStore('imgs').get(k);rq.onsuccess=function(){cb(rq.result||null)};rq.onerror=function(){cb(null)}}catch(e){cb(null)}})}
-function idbDel(k){idbDel1(k);if(!/~inv$/.test(k))idbDel1(k+'~inv')}
+function idbDel(k){
+  idbDel1(k);if(/~inv$/.test(k))return;
+  var deps=allRecs().filter(function(r){return r.invRef===k}).sort(function(a,b){return (a.date+a.time)<(b.date+b.time)?-1:1});
+  idbGet(k+'~inv',function(v){
+    if(v&&deps.length){
+      var no=deps[0].id,ids=deps.map(function(r){return r.id});
+      idbSet(no+'~inv',v);
+      function fix(r){if(ids.indexOf(r.id)>=0){if(r.id===no)delete r.invRef;else r.invRef=no}return r}
+      recs=recs.map(fix);persist();var a=loadArch();Object.keys(a).forEach(function(m){a[m]=a[m].map(fix)});saveArch(a);
+      setTimeout(function(){idbDel1(k+'~inv');render()},300);
+    }else idbDel1(k+'~inv');
+  });
+}
 function idbDel1(k){idbInit(function(db){if(!db)return;try{db.transaction('imgs','readwrite').objectStore('imgs')['delete'](k)}catch(e){}})}
 function compressImg(file){
   return new Promise(function(res){
@@ -1374,22 +1441,52 @@ function compressImg(file){
     fr.readAsDataURL(file);
   });
 }
+function allRecs(){var o=recs.slice(),a=loadArch();Object.keys(a).forEach(function(k){o=o.concat(a[k]||[])});return o}
+function fillInvShare(){
+  var sel=$('invShare');if(!sel)return;
+  var all=allRecs().filter(function(r){return !r.invRef&&r.id!==editId}),out=[],pend=all.length;
+  function build(){
+    out.sort(function(a,b){return (b.date+' '+b.time)<(a.date+' '+a.time)?-1:1});
+    sel.innerHTML='<option value="">— ندارد (فاکتور مستقل) —</option>'+out.map(function(r){
+      return '<option value="'+r.id+'">'+esc((r.project||'بدون پروژه')+' · '+r.date+' · '+fmt(r.amount/10)+' تومان'+(r.party?' · '+r.party:''))+'</option>'}).join('');
+    if(pendShare&&!out.some(function(r){return r.id===pendShare})){sel.innerHTML+='<option value="'+pendShare+'">فاکتور مشترک (نامشخص)</option>'}
+    sel.value=pendShare;$('attachInv').disabled=!!pendShare;
+  }
+  if(!pend){build();return}
+  all.forEach(function(r){invGet(r.id,function(a){if(a.length)out.push(r);if(!--pend)build()})});
+}
+$('invShare').onchange=function(){pendShare=this.value;if(pendShare){pendInvs=[];pendInvDirty=true;renderInvPrev()}$('attachInv').disabled=!!pendShare};
+function invOwner(id){var r=allRecs().filter(function(x){return x.id===id})[0];return r&&r.invRef?r.invRef:id}
+function invList(v){return !v?[]:(Array.isArray(v)?v:[v])}
+function invGet(id,cb){idbGet(id+'~inv',function(d){cb(invList(d))})}
+function renderInvPrev(){
+  var h='';
+  pendInvs.forEach(function(d,i){
+    h+='<span style="display:inline-flex;flex-direction:column;gap:4px;align-items:center"><img src="'+d+'" alt="فاکتور" style="width:72px;height:72px;object-fit:cover;border-radius:8px;border:1px solid var(--bd)"><button class="sm" type="button" data-rminv="'+i+'">حذف</button></span>';
+  });
+  $('invPrev').innerHTML=(pendInvs.length?'<span class="hint" style="width:100%">فاکتورها ('+fmt(pendInvs.length)+' تصویر):</span>':'')+h;
+  $('invPrev').style.display=pendInvs.length?'flex':'none';
+}
 function loadImgToForm(id){
   resetImgForm();
   idbGet(id,function(d){if(d){pendImg=d;$('imgPrevImg').src=d;$('imgPrev').style.display='block'}});
-  idbGet(id+'~inv',function(d){if(d){pendInv=d;$('invPrevImg').src=d;$('invPrev').style.display='flex'}});
+  invGet(id,function(a){pendInvs=a.slice();pendInvDirty=false;renderInvPrev()});
 }
-function resetImgForm(){pendImg=null;pendDel=false;pendInv=null;pendInvDel=false;$('imgPrev').style.display='none';$('imgPrevImg').src='';$('invPrev').style.display='none';$('invPrevImg').src=''}
+function resetImgForm(){pendShare='';fillInvShare();pendImg=null;pendDel=false;pendInvs=[];pendInvDirty=false;$('imgPrev').style.display='none';$('imgPrevImg').src='';renderInvPrev()}
 $('attachInv').onclick=function(){$('invFile').click()};
 $('invFile').onchange=function(){
-  var f=this.files[0];this.value='';
-  if(!f)return;
-  compressImg(f).then(function(d){
-    if(!d)return;
-    pendInv=d;pendInvDel=false;$('invPrevImg').src=d;$('invPrev').style.display='flex';
+  var fs=Array.prototype.slice.call(this.files||[]);this.value='';
+  if(!fs.length)return;
+  Promise.all(fs.map(compressImg)).then(function(arr){
+    arr.forEach(function(d){if(d)pendInvs.push(d)});
+    pendInvDirty=true;renderInvPrev();
   });
 };
-$('rmInv').onclick=function(){pendInv=null;pendInvDel=true;$('invPrev').style.display='none'};
+$('invPrev').addEventListener('click',function(e){
+  var k=e.target.getAttribute('data-rminv');
+  if(k===null)return;
+  pendInvs.splice(+k,1);pendInvDirty=true;renderInvPrev();
+});
 $('attachBtn').onclick=function(){$('rcptFile').click()};
 $('rcptFile').onchange=function(){
   var f=this.files[0];this.value='';
@@ -1408,8 +1505,11 @@ function renderImgs(){
     idbGet(id,function(d){
       if(d)b.insertAdjacentHTML('afterbegin','<div class="imgcap"><span class="hint">رسید بانکی</span><img class="rcpt" data-view="'+id+'" src="'+d+'" alt="رسید بانکی"></div>');
     });
-    idbGet(id+'~inv',function(d){
-      if(d)b.insertAdjacentHTML('beforeend','<div class="imgcap"><span class="hint">فاکتور</span><img class="rcpt" data-view="'+id+'~inv" src="'+d+'" alt="فاکتور"></div>');
+    var _o=invOwner(id),_sh=_o!==id;
+    invGet(_o,function(a){
+      a.forEach(function(d,i){
+        b.insertAdjacentHTML('beforeend','<div class="imgcap"><span class="hint">'+(_sh?'فاکتور مشترک':'فاکتور')+(a.length>1?' '+fmt(i+1):'')+'</span><img class="rcpt" data-view="'+_o+'~inv" data-idx="'+i+'" src="'+d+'" alt="فاکتور"></div>');
+      });
     });
   });
 }
@@ -1420,15 +1520,21 @@ function refreshAfterImgChange(){
 document.addEventListener('click',function(e){
   var v=e.target.getAttribute&&e.target.getAttribute('data-view');
   if(!v)return;
-  idbGet(v,function(d){
+  var idx=+(e.target.getAttribute('data-idx')||0),isInv=/~inv$/.test(v);
+  idbGet(v,function(raw){
+    var d=isInv?invList(raw)[idx]:raw;
     if(!d)return;
     var ov=document.createElement('div');
     ov.className='imgov';
-    ov.innerHTML='<div class="imgovin"><img src="'+d+'" alt="رسید"><div class="acts" style="margin-top:8px"><button class="sm" id="delImg">حذف تصویر</button><button class="sm" id="closeImg">بستن</button></div>';
+    ov.innerHTML='<div class="imgovin"><img src="'+d+'" alt="تصویر"><div class="acts" style="margin-top:8px"><button class="sm" id="delImg">حذف تصویر</button><button class="sm" id="closeImg">بستن</button></div></div>';
     document.body.appendChild(ov);
     ov.addEventListener('click',function(ev){if(ev.target===ov)ov.remove()});
     ov.querySelector('#closeImg').onclick=function(){ov.remove()};
-    ov.querySelector('#delImg').onclick=function(){idbDel1(v);ov.remove();refreshAfterImgChange()};
+    ov.querySelector('#delImg').onclick=function(){
+      if(isInv){var a=invList(raw).slice();a.splice(idx,1);if(a.length)idbSet(v,a);else idbDel1(v)}
+      else idbDel1(v);
+      ov.remove();setTimeout(refreshAfterImgChange,200);
+    };
   });
 });
 /* ---- پشتیبان کامل: تراکنش‌ها + آرشیو + تصاویر ---- */
